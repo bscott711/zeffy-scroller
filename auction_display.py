@@ -21,9 +21,12 @@ def start_auction_display(url: str, scroll_step: float = 0.5) -> None:
         scroll_step: Pixels to scroll per frame (e.g., 1.0 or 0.5 for slower).
     """
     with sync_playwright() as p:
-        # Launch non-headless so it acts as a display monitor.
-        # --start-maximized expands the window on most operating systems.
-        browser = p.chromium.launch(headless=False, args=["--start-maximized"])
+        # Launch in kiosk (fullscreen) mode to completely hide the desktop.
+        # NOTE: If this opens on the wrong screen, drag your terminal to the TV first!
+        browser = p.chromium.launch(headless=False, args=["--kiosk"])
+
+        # Use no_viewport=True so the website fills the entire kiosk window
+        # rather than pinning to the left with a white background.
         context = browser.new_context(no_viewport=True)
         page = context.new_page()
 
@@ -42,23 +45,30 @@ def start_auction_display(url: str, scroll_step: float = 0.5) -> None:
                 page.evaluate(
                     f"""
                     () => new Promise(resolve => {{
+                        let currentY = window.scrollY;
                         let stuckCounter = 0;
-                        const scroll = () => {{
-                            const lastScroll = window.scrollY;
-                            window.scrollBy(0, {scroll_step});
+                        let lastActualScroll = window.scrollY;
 
-                            // Allow a few frames buffer for sub-pixel accumulation
-                            if (window.scrollY === lastScroll) {{
+                        const scroll = () => {{
+                            currentY += {scroll_step};
+                            window.scrollTo(0, currentY);
+
+                            const actualScroll = window.scrollY;
+                            const maxScroll = document.body.scrollHeight - window.innerHeight;
+
+                            if (currentY >= maxScroll) {{
+                                resolve();
+                                return;
+                            }}
+
+                            if (Math.abs(actualScroll - lastActualScroll) < 0.1) {{
                                 stuckCounter++;
                             }} else {{
                                 stuckCounter = 0;
+                                lastActualScroll = actualScroll;
                             }}
 
-                            const bottom = document.body.scrollHeight;
-                            const current = window.innerHeight + window.scrollY;
-                            const isAtBottom = Math.ceil(current) >= bottom;
-
-                            if (stuckCounter > 5 || isAtBottom) {{
+                            if (stuckCounter > 30) {{
                                 resolve();
                             }} else {{
                                 requestAnimationFrame(scroll);
@@ -76,20 +86,16 @@ def start_auction_display(url: str, scroll_step: float = 0.5) -> None:
                 page.evaluate(
                     f"""
                     () => new Promise(resolve => {{
-                        let stuckCounter = 0;
+                        let currentY = window.scrollY;
+
                         const scroll = () => {{
-                            const lastScroll = window.scrollY;
-                            window.scrollBy(0, -{scroll_step});
+                            currentY -= {scroll_step};
 
-                            if (window.scrollY === lastScroll) {{
-                                stuckCounter++;
-                            }} else {{
-                                stuckCounter = 0;
-                            }}
-
-                            if (stuckCounter > 5 || window.scrollY <= 0) {{
+                            if (currentY <= 0) {{
+                                window.scrollTo(0, 0);
                                 resolve();
                             }} else {{
+                                window.scrollTo(0, currentY);
                                 requestAnimationFrame(scroll);
                             }}
                         }};
